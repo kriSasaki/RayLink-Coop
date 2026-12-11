@@ -236,3 +236,14 @@ TEST(voice_reverb_outdoors_needs_a_nearby_surface_and_stays_subtle)
 	CHECK(near_wall.decay_seconds <= 0.26f);
 	CHECK(near_wall.predelay_samples < farther_wall.predelay_samples);
 }
+
+TEST(voice_reverb_outdoor_surfaces_use_sound_transmission)
+{
+	using namespace coop::voice_reverb;
+	CHECK(outdoor_reflective_surface(false, 0.45f)); // stock brick
+	CHECK(outdoor_reflective_surface(false, 0.60f)); // stock concrete
+	CHECK(outdoor_reflective_surface(false, 0.30f)); // stock wooden boards
+	CHECK(!outdoor_reflective_surface(true, 0.90f)); // stock bushes
+	CHECK(!outdoor_reflective_surface(false, 1.f));
+	CHECK(!outdoor_reflective_surface(true, 0.f));
+}
