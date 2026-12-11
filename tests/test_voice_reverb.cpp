@@ -26,21 +26,45 @@ TEST(voice_reverb_rejects_outdoor_environments)
 	CHECK(!processor.has_tail());
 }
 
+TEST(voice_reverb_resolves_the_stock_room_preset_with_a_generic_eax_id)
+{
+	using namespace coop::voice_reverb;
+	const auto room = environment_id(0, "room");
+	CHECK_EQ(room, kEaxEnvironmentRoom);
+	CHECK(parameters(room, 1.f, 0.28054f, 1.f).wet > 0.f);
+	CHECK(!is_indoor_environment(environment_id(0, "mountains")));
+	CHECK(!is_indoor_environment(environment_id(0, "default")));
+	CHECK(!is_indoor_environment(environment_id(0, nullptr)));
+	CHECK(!is_indoor_environment(environment_id(kEaxEnvironmentForest, "room")));
+}
+
 TEST(voice_reverb_environment_changes_are_confirmed_and_faded)
 {
 	using namespace coop::voice_reverb;
 	EnvironmentGate gate;
-	CHECK_EQ(gate.update(true, true, 0), 0.f);
-	CHECK_EQ(gate.update(true, true, 349), 0.f);
-	const float entering = gate.update(true, true, 350);
+	CHECK_EQ(gate.update(false, true, 0), 0.f);
+	CHECK_EQ(gate.update(true, true, 100), 0.f);
+	CHECK_EQ(gate.update(true, true, 449), 0.f);
+	const float entering = gate.update(true, true, 450);
 	CHECK(entering > 0.f && entering < 1.f);
-	const float indoor = gate.update(true, true, 400);
+	const float indoor = gate.update(true, true, 500);
 	CHECK(indoor > entering);
-	gate.update(false, true, 400);
-	const float before_exit = gate.update(false, true, 749);
-	const float exiting = gate.update(false, true, 750);
+	gate.update(false, true, 500);
+	const float before_exit = gate.update(false, true, 849);
+	const float exiting = gate.update(false, true, 850);
 	CHECK(before_exit > indoor);
 	CHECK(exiting < before_exit);
+}
+
+TEST(voice_reverb_uses_the_current_room_for_the_first_short_phrase)
+{
+	using namespace coop::voice_reverb;
+	EnvironmentGate gate;
+	CHECK_EQ(gate.update(true, false, 0), 0.f);
+	CHECK_EQ(gate.update(true, true, 20), 1.f);
+	CHECK_EQ(gate.update(true, true, 40), 1.f);
+	CHECK_EQ(gate.update(false, true, 900), 0.f);
+	CHECK_EQ(gate.update(true, true, 1800), 1.f);
 }
 
 TEST(voice_reverb_adds_diffuse_room_ambience_without_a_slapback)
@@ -115,6 +139,24 @@ TEST(voice_reverb_stops_sending_but_drains_its_tail)
 	CHECK(!processor.has_tail());
 }
 
+TEST(voice_reverb_clears_delayed_audio_on_world_reset)
+{
+	using namespace coop::voice_reverb;
+	const Parameters corridor = parameters(kEaxEnvironmentStoneCorridor, 0.31623f, 0.21404f, 5.248f,
+		0.8f, 0.8f, 0.8f, 0.8f, 0.1f, 0.015f, 0.05f);
+	Processor processor;
+	std::array<int32_t, kFrameSamples * 2> send{}, wet{};
+	send[0] = send[1] = 10000;
+	processor.process(send.data(), wet.data(), kFrameSamples, corridor);
+	CHECK(processor.has_tail());
+	processor.clear();
+	processor.clear();
+	CHECK(!processor.has_tail());
+	wet.fill(1234);
+	processor.process(nullptr, wet.data(), kFrameSamples, corridor);
+	CHECK(std::all_of(wet.begin(), wet.end(), [](int32_t sample) { return sample == 0; }));
+}
+
 TEST(voice_reverb_uses_eax_spectral_and_diffusion_parameters)
 {
 	using namespace coop::voice_reverb;
@@ -127,4 +169,34 @@ TEST(voice_reverb_uses_eax_spectral_and_diffusion_parameters)
 	CHECK(dark.damping < bright.damping);
 	CHECK(dark.diffusion < bright.diffusion);
 	CHECK(dark.density < bright.density);
+}
+
+TEST(voice_reverb_profile_delays_move_the_diffuse_tail_without_changing_gain)
+{
+	using namespace coop::voice_reverb;
+	const Parameters small = parameters(kEaxEnvironmentRoom, 0.32f, 0.3f, 0.6f,
+		0.8f, 0.8f, 0.8f, 0.8f, 0.1f, 0.002f, 0.003f);
+	const Parameters large = parameters(kEaxEnvironmentRoom, 0.32f, 0.3f, 0.6f,
+		0.8f, 0.8f, 0.8f, 0.8f, 0.1f, 0.016f, 0.023f);
+	const auto onset = [](const Parameters& settings) {
+		Processor processor;
+		std::array<int32_t, kFrameSamples * 2> send{}, wet{};
+		send[0] = send[1] = 16000;
+		constexpr size_t blocks = 5;
+		for (size_t block = 0; block < blocks; ++block)
+		{
+			processor.process(send.data(), wet.data(), kFrameSamples, settings);
+			send.fill(0);
+			for (size_t frame = 0; frame < kFrameSamples; ++frame)
+				if (wet[frame * 2] != 0 || wet[frame * 2 + 1] != 0)
+					return block * kFrameSamples + frame;
+		}
+		return blocks * kFrameSamples;
+	};
+	const size_t small_onset = onset(small);
+	const size_t large_onset = onset(large);
+	CHECK(small_onset < kFrameSamples);
+	CHECK(large_onset >= small_onset + kSampleRate / 50);
+	CHECK(large_onset < kFrameSamples * 3);
+	CHECK_EQ(small.wet, large.wet);
 }
