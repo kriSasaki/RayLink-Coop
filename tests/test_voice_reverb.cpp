@@ -200,3 +200,39 @@ TEST(voice_reverb_profile_delays_move_the_diffuse_tail_without_changing_gain)
 	CHECK(large_onset < kFrameSamples * 3);
 	CHECK_EQ(small.wet, large.wet);
 }
+
+TEST(voice_reverb_levels_shape_the_same_authored_sound_zone_differently)
+{
+	using namespace coop::voice_reverb;
+	const auto bathroom = [](std::string_view level) {
+		return parameters(3, 0.31623f, 3.27341f, 1.49f, 0.8f, 0.8f, 0.8f, 0.8f,
+			0.1f, 0.007f, 0.011f, acoustic_profile(level));
+	};
+	const auto x18 = bathroom("l04u_labx18");
+	const auto x8 = bathroom("labx8");
+	const auto agroprom = bathroom("l03u_agr_underground");
+	const auto jupiter = bathroom("jupiter_underground");
+	CHECK(agroprom.decay_seconds < x18.decay_seconds);
+	CHECK(x18.decay_seconds < x8.decay_seconds);
+	CHECK(x8.decay_seconds < jupiter.decay_seconds);
+	CHECK(agroprom.predelay_samples < x18.predelay_samples);
+	CHECK(x18.predelay_samples < x8.predelay_samples);
+	CHECK(agroprom.damping < x18.damping);
+	CHECK(x18.damping < x8.damping);
+	CHECK(x8.crossfeed < agroprom.crossfeed);
+	CHECK_EQ(acoustic_profile("custom_unlisted_map").gain, 1.f);
+}
+
+TEST(voice_reverb_outdoors_needs_a_nearby_surface_and_stays_subtle)
+{
+	using namespace coop::voice_reverb;
+	const auto& profile = acoustic_profile("l04_darkvalley");
+	CHECK_EQ(outdoor_parameters(kOutdoorReflectionRange, profile).wet, 0.f);
+	CHECK_EQ(outdoor_parameters(-1.f, profile).wet, 0.f);
+	const auto near_wall = outdoor_parameters(2.f, profile);
+	const auto farther_wall = outdoor_parameters(5.f, profile);
+	CHECK(near_wall.wet > farther_wall.wet && farther_wall.wet > 0.f);
+	CHECK(near_wall.wet < 0.1f);
+	CHECK(near_wall.decay_seconds <= 0.26f);
+	CHECK(near_wall.predelay_samples < farther_wall.predelay_samples);
+}
